@@ -508,6 +508,20 @@ fn more_button_with(id: SharedString, v: &VideoItem, extra: MenuExtra, cx: &App)
     menu_button(id, move || menu_with(&v, &extra), cx)
 }
 
+/// Where a playlist card goes. A YouTube Mix ("RD…") is made as it plays and has
+/// no playlist page (it came up empty), so it opens on the watch page with the
+/// mix queued, as on YouTube.
+pub(crate) fn playlist_route(pl: &PlaylistItem) -> Route {
+    let video = pl.first_video_id.clone().or_else(|| {
+        // a video's own mix is "RD" and that video's id
+        pl.id.strip_prefix("RD").filter(|v| v.len() == 11).map(str::to_string)
+    });
+    match video {
+        Some(id) if pl.id.starts_with("RD") => Route::Watch { id, playlist: Some(pl.id.clone()), start: None },
+        _ => Route::Playlist(pl.id.clone()),
+    }
+}
+
 fn watch_route(v: &VideoItem) -> Route {
     // the title a background tab opened from this card shows (#386)
     crate::ui::app::remember_title(&v.id, &v.title);
@@ -1099,7 +1113,7 @@ pub fn channel_card(c: &ChannelItem, width: Pixels, cx: &mut App) -> AnyElement 
 
 pub fn playlist_card(pl: &PlaylistItem, width: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
-    let id = pl.id.clone();
+    let route = playlist_route(pl);
     let h = width * (9. / 16.);
     div()
         .id(SharedString::from(format!("pc-{}", pl.id)))
@@ -1112,7 +1126,7 @@ pub fn playlist_card(pl: &PlaylistItem, width: Pixels, cx: &mut App) -> AnyEleme
             if has_text_selection(window, cx) {
                 return;
             }
-            navigate(Route::Playlist(id.clone()), window, cx)
+            navigate(route.clone(), window, cx)
         })
         .child(playlist_thumb(pl.thumbnail.clone(), pl.video_count_text.clone(), width, h, cx))
         .child(
@@ -1182,7 +1196,7 @@ pub fn playlist_thumb(thumb: Option<String>, count: Option<String>, w: Pixels, h
 
 pub fn playlist_row(pl: &PlaylistItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
     let p = pal(cx);
-    let id = pl.id.clone();
+    let route = playlist_route(pl);
     div()
         .id(SharedString::from(format!("pr-{}", pl.id)))
         .flex()
@@ -1193,7 +1207,7 @@ pub fn playlist_row(pl: &PlaylistItem, thumb_w: Pixels, cx: &mut App) -> AnyElem
             if has_text_selection(window, cx) {
                 return;
             }
-            navigate(Route::Playlist(id.clone()), window, cx)
+            navigate(route.clone(), window, cx)
         })
         .child(playlist_thumb(pl.thumbnail.clone(), pl.video_count_text.clone(), thumb_w, thumb_w * (9. / 16.), cx))
         .child(

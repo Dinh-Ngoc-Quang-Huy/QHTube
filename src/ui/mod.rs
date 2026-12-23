@@ -3,6 +3,7 @@ pub mod app_icon;
 pub mod cards;
 pub(crate) mod history;
 pub mod image_cache;
+pub mod mini;
 pub mod music;
 pub mod pages;
 pub mod pip;
@@ -471,14 +472,14 @@ pub fn copy_text_to_clipboard(text: String, cx: &mut App) {
     toast(cx, crate::i18n::t("Copied to clipboard"));
 }
 
-/// The Stream Tube app logo.
+/// The QHTube app logo.
 /// The logo, in the current accent colour.
 pub fn logo(size: Pixels) -> Img {
     let accent = app_icon::icon_accent(crate::store::settings_snapshot().accent);
     img(SharedString::from(format!("brand/logo-{accent:06x}.svg"))).size(size).flex_none()
 }
 
-/// "Stream Tube" wordmark next to the logo.
+/// "QHTube" wordmark next to the logo.
 pub fn wordmark(cx: &App) -> Div {
     let p = pal(cx);
     div()
@@ -487,7 +488,7 @@ pub fn wordmark(cx: &App) -> Div {
         .gap(px(5.))
         .text_lg()
         .font_weight(FontWeight::BOLD)
-        .child(div().text_color(p.text).child("Stream"))
+        .child(div().text_color(p.text).child("QH"))
         .child(div().text_color(p.accent).child("Tube"))
 }
 

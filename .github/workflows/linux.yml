@@ -1,15 +1,8 @@
 name: Linux build
 
+# QHTube ships for Windows only: run this by hand
 on:
-  push:
-    branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", "build.rs", "packaging/linux/**", ".github/workflows/linux.yml"]
-  # every pull request is built and its packages checked (no path filter, so the
-  # required check always reports)
-  pull_request:
   workflow_dispatch:
-  # release.yml builds the release packages with this
-  workflow_call:
 
 permissions:
   contents: read

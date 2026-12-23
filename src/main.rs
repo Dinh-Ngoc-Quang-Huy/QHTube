@@ -1,4 +1,5 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// no console window in any build: it would keep a taskbar button while the mini player is up
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 mod api;
 mod assets;
 mod display;
@@ -151,7 +152,7 @@ fn main() {
                 window_bounds: Some(window_bounds),
                 display_id,
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Stream Tube".into()),
+                    title: Some("QHTube".into()),
                     appears_transparent: true,
                     ..Default::default()
                 }),
@@ -185,8 +186,9 @@ fn main() {
                     use futures::StreamExt;
                     while let Some(arg) = rx.next().await {
                         let _ = cx.update(|cx| {
-                            let pip = ui::pip::handle(cx);
-                            let Some(main) = cx.windows().into_iter().find(|w| Some(*w) != pip)
+                            ui::mini::expand(cx);
+                            ui::pip::show_main(cx);
+                            let Some(main) = ui::pip::main_window(cx)
                             else {
                                 return;
                             };
@@ -209,9 +211,11 @@ fn main() {
             .detach();
             cx.on_window_closed(|cx, id| {
                 ui::pip::window_closed(id, cx);
+                ui::mini::window_closed(id, cx);
                 // the picture-in-picture window alone doesn't keep the app running
                 let pip = ui::pip::handle(cx);
-                if cx.windows().iter().all(|w| Some(*w) == pip) {
+                let mini = ui::mini::handle(cx);
+                if cx.windows().iter().all(|w| Some(*w) == pip || Some(*w) == mini) {
                     for player in player::controller::tab_players(cx) {
                         player.update(cx, |p, _| p.save_progress(true));
                     }

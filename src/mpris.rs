@@ -77,7 +77,7 @@ impl Root {
 
     #[zbus(property(emits_changed_signal = "const"))]
     fn identity(&self) -> &str {
-        "Stream Tube"
+        "QHTube"
     }
 
     /// packaging/linux/streamtube.desktop; the widgets take the app's icon from it.
@@ -156,7 +156,7 @@ impl Player {
     }
 
     fn open_uri(&self, _uri: &str) -> fdo::Result<()> {
-        Err(fdo::Error::NotSupported("Stream Tube doesn't open URIs over MPRIS".into()))
+        Err(fdo::Error::NotSupported("QHTube doesn't open URIs over MPRIS".into()))
     }
 
     #[zbus(signal)]

@@ -659,6 +659,7 @@ impl Render for MusicBar {
                 })
             }))
             .child(vol_slider)
+            .child(button("music-mini", "gallery-thumbnails", px(18.), p.text2, cx).on_click(|_, window, cx| crate::ui::mini::open(window, cx)))
             // opens "Now playing", or goes back from it
             .child(button("music-expand", if on_watch { "chevron-down" } else { "chevron-up" }, px(20.), p.text, cx).on_click(move |_, window, cx| {
                 if on_watch {

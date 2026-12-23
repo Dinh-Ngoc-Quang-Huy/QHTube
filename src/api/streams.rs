@@ -1245,7 +1245,7 @@ fn with_sign_in_fallback(video_id: &str, res: Result<StreamInfo>) -> Result<Stre
             Some(Ok(info)) => Ok(info),
             Some(Err(e2)) => Err(anyhow!("{e}\nyt-dlp (signed in): {e2}")),
             None if crate::api::auth::signed_in() => Err(anyhow!(
-                "{e}\nYouTube wants a signed-in viewer for this video, and playing it with your account failed. Connect a browser session under “YouTube watch history” in Settings and Stream Tube will play it with your account through yt-dlp."
+                "{e}\nYouTube wants a signed-in viewer for this video, and playing it with your account failed. Connect a browser session under “YouTube watch history” in Settings and QHTube will play it with your account through yt-dlp."
             )),
             None => Err(e),
         },

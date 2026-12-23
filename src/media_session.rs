@@ -153,8 +153,11 @@ pub(crate) fn apply(command: Command, cx: &mut App) {
     }
     if let Command::Next | Command::Previous | Command::Raise = command {
         // moving through "Up next" opens the watch page, which needs the main window
-        let pip = crate::ui::pip::handle(cx);
-        let Some(main) = cx.windows().into_iter().find(|w| Some(*w) != pip) else { return };
+        if let Command::Raise = command {
+            crate::ui::mini::expand(cx);
+            crate::ui::pip::show_main(cx);
+        }
+        let Some(main) = crate::ui::pip::main_window(cx) else { return };
         let _ = main.update(cx, |_, window, cx| match command {
             Command::Next => crate::ui::app::play_next(window, cx),
             Command::Previous => crate::ui::app::play_previous(window, cx),

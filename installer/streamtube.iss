@@ -1,23 +1,23 @@
-; Stream Tube installer (Inno Setup 6)
-; Build:  ISCC.exe /DAppVersion=1.0.7 installer\streamtube.iss
+; QHTube installer (Inno Setup 6)
+; Build:  ISCC.exe /DAppVersion=1.0.0 installer\streamtube.iss
 ; Needs a release build in target\release and libmpv-2.dll in third_party\mpv.
 
 #ifndef AppVersion
-  #define AppVersion "1.0.7"
+  #define AppVersion "1.0.0"
 #endif
-#define AppName "Stream Tube"
-#define AppExe "streamtube.exe"
+#define AppName "QHTube"
+#define AppExe "qhtube.exe"
 #define Root ".."
 
 [Setup]
-AppId={{6F1D7C1E-5B7A-4C1D-9A55-2E7A0C3B9F41}
+AppId={{B3A8E5C2-94D7-4F0B-8C61-5D2E7F9A1B64}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Avaneesh Inamdar
-AppPublisherURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop
-AppSupportURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/issues
-AppUpdatesURL=https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases
+AppPublisher=Dinh-Ngoc-Quang-Huy
+AppPublisherURL=https://github.com/Dinh-Ngoc-Quang-Huy/QHTube
+AppSupportURL=https://github.com/Dinh-Ngoc-Quang-Huy/QHTube/issues
+AppUpdatesURL=https://github.com/Dinh-Ngoc-Quang-Huy/QHTube/releases
 ; per-user install: no admin prompt, and the in-app updater can replace files
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#AppName}
@@ -25,7 +25,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir={#Root}\dist
-OutputBaseFilename=StreamTube-{#AppVersion}-setup
+OutputBaseFilename=QHTube-{#AppVersion}-setup
 SetupIconFile={#Root}\assets\streamtube.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -63,7 +63,7 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Registry]
 ; streamtube:// links (used by the browser userscript) open the app
-Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: ""; ValueData: "URL:Stream Tube"; Flags: uninsdeletekey; Check: not IsPortableUpdate
+Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: ""; ValueData: "URL:QHTube"; Flags: uninsdeletekey; Check: not IsPortableUpdate
 Root: HKCU; Subkey: "Software\Classes\streamtube"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: not IsPortableUpdate
 Root: HKCU; Subkey: "Software\Classes\streamtube\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#AppExe},0"; Check: not IsPortableUpdate
 Root: HKCU; Subkey: "Software\Classes\streamtube\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""; Check: not IsPortableUpdate
@@ -93,6 +93,6 @@ begin
   if (ExpandConstant('{param:DIR|}') = '') or
      not FileExists(AppDir + '{#AppExe}') or
      not FileExists(AppDir + 'libmpv-2.dll') or
-     (not FileExists(AppDir + 'streamtube.portable') and not FileExists(AppDir + 'README.md')) then
-    Result := 'Select the folder containing your extracted Stream Tube portable copy.';
+     (not FileExists(AppDir + 'qhtube.portable') and not FileExists(AppDir + 'README.md')) then
+    Result := 'Select the folder containing your extracted QHTube portable copy.';
 end;

@@ -1,11 +1,10 @@
 name: Release
 
-# Builds every download in public on GitHub's runners, then puts them on a draft
-# release together with SHA256SUMS.txt and a signed build provenance attestation
-# for each file. Publishing the draft is left to a maintainer; once published,
-# immutable releases keep the files from being changed.
+# Builds the Windows installer and zip on GitHub's runners and publishes them as a
+# release, with SHA256SUMS.txt and a build provenance attestation for each file.
+# Installed copies of the app update themselves from it.
 #
-# Start it by pushing a version tag (git tag v1.0.7 && git push origin v1.0.7)
+# Start it by pushing a version tag (git tag v1.0.0 && git push origin v1.0.0)
 # or from the Actions tab, choosing the tag under "Use workflow from".
 
 on:
@@ -46,26 +45,17 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  linux:
-    needs: check
-    uses: ./.github/workflows/linux.yml
-
   windows:
     needs: check
     uses: ./.github/workflows/windows.yml
     with:
       package: true
 
-  android:
-    needs: check
-    uses: ./.github/workflows/android.yml
-    secrets: inherit
-
   publish:
-    needs: [check, linux, windows, android]
+    needs: [check, windows]
     runs-on: ubuntu-latest
     permissions:
-      contents: write       # create the draft release and upload its files
+      contents: write       # create the release and upload its files
       id-token: write       # sign the attestations (Sigstore)
       attestations: write   # store them on GitHub
     steps:
@@ -86,7 +76,7 @@ jobs:
         with:
           subject-path: "dist/*"
 
-      - name: Draft release
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -95,24 +85,5 @@ jobs:
         run: |
           pre=()
           case "$VERSION" in *-*) pre=(--prerelease) ;; esac
-          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [ "$state" != "true" ]; then
-              echo "::error::release $TAG is already published; its files can't be replaced"
-              exit 1
-            fi
-            # a draft written by hand keeps its notes and gets the files
-            gh release upload "$TAG" dist/* --clobber
-          else
-            gh release create "$TAG" dist/* --draft --verify-tag "${pre[@]}" \
-              --title "Stream Tube $VERSION" --generate-notes
-          fi
-
-          {
-            echo "### Draft release $TAG is ready"
-            echo
-            echo "Check the notes and publish it from the Releases page."
-            echo
-            echo '```'
-            cat dist/SHA256SUMS.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          gh release create "$TAG" dist/* --verify-tag "${pre[@]}" \
+            --title "QHTube $VERSION" --generate-notes

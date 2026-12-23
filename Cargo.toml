@@ -1,9 +1,13 @@
 [package]
 name = "streamtube"
-version = "1.0.7"
+version = "1.0.0"
 edition = "2024"
 description = "A YouTube desktop client in Rust + GPUI with SponsorBlock, DeArrow, RYD, local subscriptions & more"
 license = "MIT"
+
+[[bin]]
+name = "qhtube"
+path = "src/main.rs"
 
 [dependencies]
 gpui-kit = "0.10"

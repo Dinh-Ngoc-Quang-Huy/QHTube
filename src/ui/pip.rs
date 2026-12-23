@@ -19,12 +19,51 @@ fn auto_opened(cx: &App) -> bool {
     cx.try_global::<AutoOpened>().is_some_and(|a| a.0)
 }
 
+/// The main window, hidden (no taskbar button) while a picture-in-picture
+/// window opened by hand is up. The window itself never has one.
+#[derive(Default)]
+struct HiddenMain(Option<isize>);
+impl Global for HiddenMain {}
+
+pub(crate) fn hides_main(cx: &App) -> bool {
+    cx.try_global::<HiddenMain>().is_some_and(|h| h.0.is_some())
+}
+
+fn hide_main(cx: &mut App) {
+    // deferred: PiP is opened from inside the main window's own event handler
+    cx.defer(|cx| {
+        if handle(cx).is_none() {
+            return;
+        }
+        let Some(main) = main_window(cx) else { return };
+        let _ = main.update(cx, |_, window, cx| {
+            if let Some(hwnd) = super::mini::native::id(window) {
+                // set before hiding: the main window reads it to keep playing
+                cx.set_global(HiddenMain(Some(hwnd)));
+                super::mini::native::hide(hwnd);
+            }
+        });
+    });
+}
+
+/// Shows the main window again, when picture-in-picture had hidden it.
+pub(crate) fn show_main(cx: &mut App) {
+    if let Some(hwnd) = cx.try_global::<HiddenMain>().and_then(|h| h.0) {
+        cx.set_global(HiddenMain(None));
+        super::mini::native::show(hwnd);
+    }
+}
+
 pub struct PipView {
     view: Entity<PlayerView>,
     player: Entity<Player>,
     focus: FocusHandle,
     _bounds: Subscription,
     save_bounds: Option<Task<()>>,
+    /// watches the pointer for boss mode
+    _boss: Task<()>,
+    hidden: bool,
+    paused_by_hide: bool,
 }
 
 /// Where the window was last: its bounds as GPUI gives them and its display, kept
@@ -88,7 +127,8 @@ pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
 /// when `cx.active_window()` is `None`.
 pub fn main_window(cx: &App) -> Option<AnyWindowHandle> {
     let pip = handle(cx);
-    cx.windows().into_iter().find(|w| Some(*w) != pip)
+    let mini = crate::ui::mini::handle(cx);
+    cx.windows().into_iter().find(|w| Some(*w) != pip && Some(*w) != mini)
 }
 
 pub(crate) fn owner(cx: &App) -> Option<Entity<Player>> {
@@ -181,7 +221,15 @@ fn open_pip(cx: &mut App, take_focus: bool) {
                     let _ = cx.update(|window, cx| save_bounds(window, cx));
                 }));
             });
-            PipView { view, player: pl, focus, _bounds, save_bounds: None }
+            let _boss = cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                    if this.update_in(cx, |this: &mut PipView, window, cx| this.boss_tick(window, cx)).is_err() {
+                        break;
+                    }
+                }
+            });
+            PipView { view, player: pl, focus, _bounds, save_bounds: None, _boss, hidden: false, paused_by_hide: false }
         })
     });
     match res {
@@ -191,6 +239,10 @@ fn open_pip(cx: &mut App, take_focus: bool) {
                 crate::idle_inhibit::set_pip_window(cx, Some(window));
             });
             active.update(cx, |p, cx| p.set_in_pip(true, cx));
+            // not the automatic one: that follows a minimize, which keeps the button
+            if take_focus {
+                hide_main(cx);
+            }
         }
         Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
     }
@@ -205,6 +257,7 @@ pub fn close(window: &mut Window, cx: &mut App) {
 }
 
 fn clear(cx: &mut App) {
+    show_main(cx);
     let previous = owner(cx);
     cx.set_global(PipWindow(None));
     cx.set_global(AutoOpened(false));
@@ -307,6 +360,29 @@ fn placeholder() -> impl IntoElement {
 }
 
 impl PipView {
+    /// Boss mode: black while the pointer is elsewhere, and paused too if asked.
+    fn boss_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mode = crate::store::settings_snapshot().pip_boss_mode.clone();
+        let hidden = mode != "off" && !crate::ui::mini::native::pointer_inside(window);
+        if hidden != self.hidden {
+            self.hidden = hidden;
+            cx.notify();
+        }
+        let (has_video, paused) = {
+            let pl = self.player.read(cx);
+            (pl.video.is_some(), pl.paused)
+        };
+        if hidden && mode == "pause" {
+            if has_video && !paused {
+                self.paused_by_hide = true;
+                self.player.update(cx, |p, cx| p.set_paused(true, cx));
+            }
+        } else if std::mem::take(&mut self.paused_by_hide) && paused {
+            // only what hiding paused: a video the user paused stays paused
+            self.player.update(cx, |p, cx| p.set_paused(false, cx));
+        }
+    }
+
     /// The main window's playback keys, for when the PiP window has the focus.
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &ev.keystroke.modifiers;
@@ -368,7 +444,9 @@ impl Render for PipView {
             .relative()
             .size_full()
             .bg(black())
-            .child(self.view.clone())
+            // boss mode: nothing but black until the pointer comes back
+            .when(self.hidden, |d| d.child(div().absolute().inset_0().bg(black()).occlude()))
+            .when(!self.hidden, |d| d.child(self.view.clone())
             // top strip: the mini player's expand button, drag to move, close button
             .child(
                 div()
@@ -381,7 +459,7 @@ impl Render for PipView {
                     .items_center()
                     .justify_end()
                     .invisible()
-                    .group_hover("pip", |s| s.visible())
+                    .when(!self.view.read(cx).menu_open(), |d| d.group_hover("pip", |s| s.visible()))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(hsla(0., 0., 0., 0.6), 0.),
@@ -410,7 +488,7 @@ impl Render for PipView {
                                 close(window, cx);
                             }),
                     ),
-            )
+            ))
             .children(menu)
     }
 }

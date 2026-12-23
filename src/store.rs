@@ -187,6 +187,9 @@ pub struct Settings {
     pub original_audio: bool,
     /// play a muted preview when the pointer rests on a thumbnail
     pub hover_preview: bool,
+    /// Picture in picture goes black while the pointer is elsewhere: "off",
+    /// "audio" (keeps playing) or "pause".
+    pub pip_boss_mode: String,
     /// show archived annotations (notes and links YouTube removed in 2019)
     pub annotations: bool,
     /// crop or zoom of the picture, a value of `player::aspect::MODES` ("original", "auto", "21:9"...)
@@ -305,7 +308,7 @@ impl Default for Settings {
             only_youtube_playlists_in_save: false,
             delete_installer_after_update: true,
             download_dir: dirs::download_dir()
-                .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
+                .map(|d| d.join("QHTube").to_string_lossy().into_owned())
                 .unwrap_or_default(),
             download_dir_chosen: false,
             download_format: "1080".into(),
@@ -348,6 +351,7 @@ impl Default for Settings {
             video_wheel_volume: false,
             original_audio: true,
             hover_preview: true,
+            pip_boss_mode: "off".into(),
         }
     }
 }
@@ -370,6 +374,16 @@ fn settings_file() -> PathBuf {
 /// takes the settings with it, and a field that no longer parses (a type changed
 /// between versions) only resets that one field instead of all of them.
 fn load_settings() -> Settings {
+    // QHTube has no theater mode: a profile that had it on gets the normal layout
+    let mut settings = load_saved_settings();
+    settings.theater_mode = false;
+    // nor minimize to tray: the close button quits, and only the minibar and
+    // picture in picture take the app off the taskbar
+    settings.minimize_to_tray = false;
+    settings
+}
+
+fn load_saved_settings() -> Settings {
     let from_file = std::fs::read_to_string(settings_file())
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())

@@ -374,14 +374,6 @@ pub fn go_back(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Leaves the watch page while keeping playback (mini player).
-pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
-    exit_fullscreen(window, cx);
-    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-        app.update(cx, |a, cx| a.leave_to_mini_player(window, cx));
-    }
-}
-
 pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
     window.toggle_fullscreen();
     let ui = cx.global_mut::<UiState>();
@@ -390,29 +382,6 @@ pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
         ui.windowed = false;
     } else {
         ui.fullscreen = !ui.fullscreen;
-    }
-    cx.refresh_windows();
-}
-
-pub fn toggle_theater_mode(cx: &mut App) {
-    store::update_settings(|settings| settings.theater_mode = !settings.theater_mode);
-    cx.refresh_windows();
-}
-
-/// The player fills the whole window (no top bar, sidebar or page) without going
-/// to OS fullscreen, like the "Windowed FullScreen" browser extension.
-pub fn toggle_windowed_fullscreen(window: &mut Window, cx: &mut App) {
-    let ui = cx.global_mut::<UiState>();
-    if ui.windowed {
-        ui.windowed = false;
-        ui.fullscreen = false;
-    } else if ui.fullscreen {
-        // real fullscreen -> windowed fullscreen
-        window.toggle_fullscreen();
-        ui.windowed = true;
-    } else {
-        ui.fullscreen = true;
-        ui.windowed = true;
     }
     cx.refresh_windows();
 }
@@ -1449,21 +1418,6 @@ pub struct AppView {
 }
 
 impl AppView {
-    /// Leaves the watch page for the page before it, the video playing on in the
-    /// mini player. Earlier watch pages (videos picked from "Up next") are
-    /// skipped: going back to one would load that video instead (#321).
-    fn leave_to_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.explicit_miniplayer = true;
-        while matches!(self.history.last(), Some((Route::Watch { .. } | Route::Shorts(_), _))) {
-            self.history.pop();
-        }
-        if self.history.is_empty() {
-            self.go_inner(Route::Home, true, window, cx);
-        } else {
-            self.back_inner(true, window, cx);
-        }
-    }
-
     /// A video page on screen ends the explicit mini-player session: leaving that
     /// page again follows the setting again.
     fn note_video_page(&mut self) {
@@ -1664,7 +1618,8 @@ impl AppView {
                 crate::idle_inhibit::set_main_visible(cx, vis.is_visible());
                 // automatic picture-in-picture on minimize (deferred: it opens or closes
                 // another window); its player keeps playing below
-                let minimized = !vis.is_visible() && window_minimized(window);
+                let behind_mini = crate::ui::mini::is_open(cx) || crate::ui::pip::hides_main(cx);
+                let minimized = !vis.is_visible() && !behind_mini && window_minimized(window);
                 let auto_pip = minimized.then(|| crate::ui::pip::auto_pip_player(cx)).flatten();
                 if minimized || vis.is_visible() {
                     cx.defer(move |cx| crate::ui::pip::main_window_minimized(minimized, cx));
@@ -1672,12 +1627,12 @@ impl AppView {
                 // minimized or in the tray, nobody sees the video: stop decoding it (audio
                 // and a picture-in-picture window go on). Only when Windows says minimized:
                 // elsewhere "not visible" can also mean covered by another window.
-                let hidden = cfg!(windows) && !vis.is_visible() && window_minimized(window);
+                let hidden = cfg!(windows) && !vis.is_visible() && (behind_mini || window_minimized(window));
                 for player in tab_players(cx) {
                     player.update(cx, |p, cx| p.set_window_hidden(hidden, cx));
                 }
                 if !vis.is_visible() {
-                    if store::settings_snapshot().background_play || !window_minimized(window) {
+                    if store::settings_snapshot().background_play || behind_mini || !window_minimized(window) {
                         return;
                     }
                     let pip = crate::ui::pip::owner(cx).or(auto_pip);
@@ -2096,7 +2051,7 @@ impl AppView {
                             div()
                                 .text_xs()
                                 .text_color(p.text3)
-                                .child(t("Videos you watch in Stream Tube then show in your YouTube history, and your phone and TV resume them where you stopped. The window uses its own empty profile, which is deleted afterwards.")),
+                                .child(t("Videos you watch in QHTube then show in your YouTube history, and your phone and TV resume them where you stopped. The window uses its own empty profile, which is deleted afterwards.")),
                         )
                         .child(
                             div()
@@ -2382,7 +2337,7 @@ impl AppView {
             self.history.remove(0);
         }
         self.forward.clear();
-        window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        window.set_window_title(&format!("{} - QHTube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -2507,7 +2462,7 @@ impl AppView {
             let new_route = self.route.clone();
             self.stop_on_leave(&old_route, &new_route, cx);
         }
-        window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        window.set_window_title(&format!("{} - QHTube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -2830,7 +2785,7 @@ impl AppView {
                     self.page = build_page(&self.route.clone(), window, cx);
                 }
             }
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            window.set_window_title(&format!("{} - QHTube", self.route.title()));
             cx.notify();
         }
     }
@@ -2858,7 +2813,7 @@ impl AppView {
                     self.page = build_page(&self.route.clone(), window, cx);
                 }
             }
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            window.set_window_title(&format!("{} - QHTube", self.route.title()));
             cx.notify();
         }
     }
@@ -3303,6 +3258,10 @@ impl AppView {
                 }
             }
             match k {
+                "m" if !m.shift && !search_focused && !dialog_focused => {
+                    crate::ui::mini::open(window, cx);
+                    return;
+                }
                 "t" if !m.shift => {
                     self.new_tab(Route::Home, true, window, cx);
                     return;
@@ -3561,16 +3520,11 @@ impl AppView {
         }
         match (k, m.shift) {
             ("f", false) => toggle_fullscreen(window, cx),
-            ("'", _) => toggle_windowed_fullscreen(window, cx),
-            ("t", false) => toggle_theater_mode(cx),
             ("i", false) => {
-                if matches!(self.route, Route::Watch { .. }) && store::settings_snapshot().pip_always_on_top {
-                    // like the player's Miniplayer button: the floating window when chosen
+                if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
+                    // like the player's Picture in picture button
                     exit_fullscreen(window, cx);
                     crate::ui::pip::open(cx);
-                } else if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
-                    exit_fullscreen(window, cx);
-                    self.leave_to_mini_player(window, cx);
                 } else if let Some(v) = p.read(cx).video.clone() {
                     let route = if v.is_short && !store::settings_snapshot().shorts_in_player {
                         Route::Shorts(Some(v.id))
@@ -4364,7 +4318,7 @@ impl AppView {
         }
         let has_installer = cfg!(windows) && rel.asset.is_some();
         let size = rel.asset.as_ref().map(|a| a.size).filter(|s| *s > 0).map(|s| format!("{:.0} MB", s as f64 / 1_048_576.0));
-        let version = rel.name.trim_start_matches("Stream Tube").trim().trim_start_matches('v').to_string();
+        let version = rel.name.trim_start_matches("QHTube").trim().trim_start_matches('v').to_string();
         let accent = crate::ui::app_icon::icon_accent(store::settings_snapshot().accent);
         let [c0, _, c2] = crate::ui::app_icon::accent_stops(accent);
         let mut meta = vec![tf!("You have {0}", crate::updater::current_version())];
@@ -4422,7 +4376,7 @@ impl AppView {
                     .child(icon("sparkles").size_3p5().text_color(white()))
                     .child(t("New version")),
             )
-            .child(div().text_3xl().font_weight(FontWeight::BOLD).text_color(white()).child(format!("Stream Tube {version}")))
+            .child(div().text_3xl().font_weight(FontWeight::BOLD).text_color(white()).child(format!("QHTube {version}")))
             .child(div().text_sm().text_color(hsla(0., 0., 1., 0.85)).child(meta.join(", ")));
 
         let mut body = div().flex().flex_col().gap_4().p_6();
@@ -4480,7 +4434,7 @@ impl AppView {
                                 ),
                         ),
                     )
-                    .child(div().text_xs().text_color(p.text2).child(t("Stream Tube restarts by itself when it's done."))),
+                    .child(div().text_xs().text_color(p.text2).child(t("QHTube restarts by itself when it's done."))),
             );
             return div().flex().flex_col().child(hero).child(body).into_any_element();
         }
@@ -4878,7 +4832,7 @@ impl Render for AppView {
         if std::mem::take(&mut self.rebuild_page) {
             crate::ui::slot::clear_slot(cx);
             self.page = build_page(&self.route, window, cx);
-            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+            window.set_window_title(&format!("{} - QHTube", self.route.title()));
         } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
             if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {

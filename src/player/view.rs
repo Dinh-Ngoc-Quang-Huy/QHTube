@@ -321,6 +321,8 @@ mod speed_slider_tests {
     }
 }
 
+const BOSS_MODES: [(&str, &str); 3] = [("off", "Off"), ("audio", "Black screen, keep the sound"), ("pause", "Black screen and pause")];
+
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Main,
@@ -338,6 +340,8 @@ enum Menu {
     CaptionOptions,
     CaptionPick(CapField),
     CaptionSize,
+    /// picture in picture only: what goes black while the pointer is elsewhere
+    BossMode,
 }
 
 /// One caption look setting, picked from Subtitles/CC > Options (saved with the settings).
@@ -486,6 +490,10 @@ impl PlayerView {
 
     fn controls_visible(&self, paused: bool) -> bool {
         paused || self.menu.is_some() || self.drag_seek.is_some() || Instant::now() < self.show_until
+    }
+
+    pub(crate) fn menu_open(&self) -> bool {
+        self.menu.is_some()
     }
 
     /// Closes the gear menu if it is open (Esc closes it before leaving the page).
@@ -942,7 +950,7 @@ impl Render for PlayerView {
                         crate::ui::app::open_player_menu(ev.position, items, window, cx);
                     }),
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                     // the release that ends a press-and-hold, or a PiP window move, isn't a click
                     this.pip_press = None;
                     if std::mem::take(&mut this.press_boosted) || std::mem::take(&mut this.pip_moved) {
@@ -958,6 +966,26 @@ impl Render for PlayerView {
                     }
                     if this.mini {
                         return_to_player(&this.player, window, cx);
+                        return;
+                    }
+                    if this.pip {
+                        // one click pauses; a double click on the left or right half
+                        // seeks instead, and every further click seeks again
+                        let count = ev.click_count();
+                        if count < 2 {
+                            this.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
+                        } else {
+                            let back = ev.position().x < window.viewport_size().width / 2.;
+                            this.player.update(cx, |p, cx| {
+                                if count == 2 {
+                                    // undo the pause from the first click
+                                    p.toggle_pause(cx);
+                                    p.clear_keyboard_feedback();
+                                }
+                                p.seek_by_with_feedback(if back { -10.0 } else { 10.0 }, cx);
+                            });
+                        }
+                        this.poke(cx);
                         return;
                     }
                     let now = Instant::now();
@@ -1473,9 +1501,8 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     let stats = pl.show_stats;
     let live = pl.is_live();
     let can_step = pl.video.is_some() && !pl.loading && !pl.audio_only;
-    let fill = ui.windowed;
     let debug = {
-        let mut lines = vec![format!("Stream Tube {}", crate::updater::current_version())];
+        let mut lines = vec![format!("QHTube {}", crate::updater::current_version())];
         lines.extend(pl.stats().into_iter().map(|(k, v)| format!("{k}: {v}")));
         lines.join("\n")
     };
@@ -1512,13 +1539,9 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
     }
     // the control bar's Miniplayer button
     if !pip && !ui.shorts {
-        items.push(MenuItem::new("picture-in-picture-2", translate("Miniplayer"), |window, cx| {
-            if store::settings_snapshot().pip_always_on_top {
-                crate::ui::app::exit_fullscreen(window, cx);
-                crate::ui::pip::open(cx);
-            } else {
-                crate::ui::app::go_back_keep_playing(window, cx);
-            }
+        items.push(MenuItem::new("picture-in-picture-2", translate("Picture in picture"), |window, cx| {
+            crate::ui::app::exit_fullscreen(window, cx);
+            crate::ui::pip::open(cx);
         }));
     }
     if !id.is_empty() {
@@ -1590,11 +1613,6 @@ fn context_items(player: &Entity<Player>, pip: bool, cx: &App) -> Vec<crate::ui:
         })
         .checked(music),
     );
-    if !pip {
-        items.push(MenuItem::new(if fill { "shrink" } else { "expand" }, translate(if fill { "Exit full window" } else { "Fill the window" }), |window, cx| {
-            crate::ui::app::toggle_windowed_fullscreen(window, cx);
-        }));
-    }
     {
         let player = player.clone();
         items.push(MenuItem::new("external-link", translate("Open in external player"), move |_, cx| {
@@ -1673,6 +1691,33 @@ pub(crate) fn expand_button(player: Entity<Player>) -> impl IntoElement {
             cx.stop_propagation();
             return_to_player(&player, window, cx);
         })
+}
+
+/// Previous / Next in the picture-in-picture window. The main window does it (it
+/// is the one that opens watch pages), unless this player belongs to another tab,
+/// which can only move through its own queue.
+fn step_from_pip(playback: &Entity<Player>, next: bool, cx: &mut App) {
+    if crate::player::controller::player(cx) != *playback {
+        playback.update(cx, |p, cx| {
+            let index = p.queue_pos.and_then(|i| if next { Some(i + 1) } else { i.checked_sub(1) });
+            match index.filter(|i| *i < p.queue.len()) {
+                Some(index) => p.play_queue_index(index, cx),
+                None if !next => p.seek_to(0.0),
+                None => {}
+            }
+        });
+        return;
+    }
+    let Some(main) = crate::ui::pip::main_window(cx) else { return };
+    cx.defer(move |cx| {
+        let _ = main.update(cx, |_, window, cx| {
+            if next {
+                crate::ui::app::play_next(window, cx);
+            } else {
+                crate::ui::app::play_previous(window, cx);
+            }
+        });
+    });
 }
 
 /// youtube.com's tooltip on a player button: what it does and its key.
@@ -2003,7 +2048,8 @@ impl PlayerView {
         // there the volume slider slides out from the volume button on hover (or while
         // dragged); in a very narrow frame it takes the time readout's place meanwhile
         let vol_open = !narrow || self.vol_hover || self.drag_vol;
-        let hide_time = narrow && vol_open && bar_w < 400.0;
+        // (the PiP window has a Previous button too, so it runs out of room sooner)
+        let hide_time = narrow && bar_w < 400.0 && (vol_open || self.pip);
         let compact = bar_w > 0.0 && bar_w < 760.0;
         let label_jump = bar_w >= 900.0;
 
@@ -2254,14 +2300,21 @@ impl PlayerView {
             .min_w_0()
             .items_center()
             .gap_1()
+            .when(self.pip, |d| {
+                let playback = self.player.clone();
+                d.child(ctl_btn("c-prev", "skip-back").tooltip(control_tip("Previous", "SHIFT+p")).on_click(move |_, _, cx| step_from_pip(&playback, false, cx)))
+            })
             .child(ctl_btn("c-play", if paused { "play-fill" } else { "pause-fill" }).tooltip(control_tip(if paused { "Play" } else { "Pause" }, "k")).on_click({
                 let pp = pp.clone();
                 move |_, _, cx| pp.update(cx, |p, cx| p.toggle_pause_with_feedback(cx))
             }))
             .when(has_next, |d| {
                 let playback = self.player.clone();
+                let pip = self.pip;
                 d.child(ctl_btn("c-next", "skip-forward").tooltip(control_tip("Next", "SHIFT+n")).on_click(move |_, window, cx| {
-                    if crate::player::controller::player(cx) == playback {
+                    if pip {
+                        step_from_pip(&playback, true, cx);
+                    } else if crate::player::controller::player(cx) == playback {
                         crate::ui::app::play_next(window, cx);
                     } else {
                         playback.update(cx, |p, cx| {
@@ -2472,22 +2525,14 @@ impl PlayerView {
                 cx.notify();
             })))
             .when(!self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Miniplayer", "i")).on_click(|_, window, cx| {
-                    if store::settings_snapshot().pip_always_on_top {
-                        crate::ui::app::exit_fullscreen(window, cx);
-                        crate::ui::pip::open(cx);
-                    } else {
-                        crate::ui::app::go_back_keep_playing(window, cx);
-                    }
+                d.child(ctl_btn("c-mini", "gallery-thumbnails").tooltip(control_tip("Minibar", "Ctrl+M")).on_click(|_, window, cx| {
+                    crate::ui::mini::open(window, cx);
                 }))
             })
-            .when(!ui.fullscreen && !self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-theater", "rectangle-horizontal").tooltip(control_tip(if st.theater_mode { "Default view" } else { "Theater mode" }, "t")).on_click(|_, _, cx| {
-                    crate::ui::app::toggle_theater_mode(cx);
-                }))
-                // The menu item is easy to miss; bring the button back next to Theater (#462).
-                .child(ctl_btn("c-fill", if ui.windowed { "shrink" } else { "expand" }).tooltip(control_tip(if ui.windowed { "Exit full window" } else { "Fill the window" }, "'")).on_click(|_, window, cx| {
-                    crate::ui::app::toggle_windowed_fullscreen(window, cx);
+            .when(!self.pip && !narrow, |d| {
+                d.child(ctl_btn("c-pip", "picture-in-picture").tooltip(control_tip("Picture in picture", "i")).on_click(|_, window, cx| {
+                    crate::ui::app::exit_fullscreen(window, cx);
+                    crate::ui::pip::open(cx);
                 }))
             })
             .when(!self.pip, |d| {
@@ -2710,10 +2755,12 @@ impl PlayerView {
         let mut panel = div()
             .id("player-menu")
             .absolute()
-            .right_3()
-            .bottom(px(64.))
-            .w(px(300.))
-            .max_h(px(380.))
+            // the picture in picture window is too small for a menu above the
+            // controls: there it takes the window's height and scrolls
+            .map(|d| match self.pip {
+                true => d.top_1().bottom_1().right_1().w(px(300.)).max_w(relative(0.96)).occlude(),
+                false => d.right_3().bottom(px(64.)).w(px(300.)).max_h(px(380.)),
+            })
             .overflow_y_scroll()
             .py_2()
             .rounded_xl()
@@ -2755,6 +2802,11 @@ impl PlayerView {
                 // first, where youtube.com has Stable Volume; Loop, Stats for nerds and the
                 // rest are in the right-click menu, as on youtube.com.
                 panel = panel
+                    .when(self.pip, |d| {
+                        let mode = store::settings_snapshot().pip_boss_mode.clone();
+                        let cur = translate(BOSS_MODES.iter().find(|(k, _)| *k == mode).map_or("Off", |(_, l)| *l)).to_string();
+                        d.child(row("m-boss".into(), Some("eye-off"), translate("Boss mode").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::BossMode); cx.notify() })))
+                    })
                     .child(
                         row("m-ao".into(), Some("headphones"), translate("Audio only (background)").into(), Some(translate(if audio_only { "On" } else { "Off" }).into()), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::AudioOnly); cx.notify() })),
@@ -2788,6 +2840,17 @@ impl PlayerView {
                     .child(row("m-c".into(), Some("captions"), translate("Subtitles/CC").into(), Some(caption), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Captions); cx.notify() })))
                     .child(row("m-s".into(), Some("gauge"), translate("Playback speed").into(), Some(speed_label(speed)), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Speed); cx.notify() })))
                     .child(row("m-q".into(), Some("sliders-horizontal"), translate("Quality").into(), Some(q), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Quality); cx.notify() })));
+            }
+            Menu::BossMode => {
+                let cur = store::settings_snapshot().pip_boss_mode.clone();
+                panel = panel.child(header("Boss mode", Menu::Main, cx));
+                for (mode, label) in BOSS_MODES {
+                    panel = panel.child(row(SharedString::from(format!("boss-{mode}")), None, translate(label).into(), None, cur == mode).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        store::update_settings(|s| s.pip_boss_mode = mode.to_string());
+                        cx.notify();
+                    })));
+                }
             }
             Menu::Quality => {
                 let cur = pl.quality;

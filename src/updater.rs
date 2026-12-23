@@ -8,12 +8,10 @@ use anyhow::{Context as _, Result, anyhow};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const REPO: &str = "Avaneesh-Inamdar/Stream-Tube-Desktop";
-/// Where release files may come from. The project is moving to the StreamTubeProject
-/// organization; once it has, GitHub serves the files from there, so versions from
-/// before the move have to accept both places to keep updating.
-const RELEASE_REPOS: [&str; 2] = [REPO, "StreamTubeProject/Stream-Tube-Desktop"];
-pub const RELEASES_PAGE: &str = "https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases";
+const REPO: &str = "Dinh-Ngoc-Quang-Huy/QHTube";
+pub const RELEASES_PAGE: &str = "https://github.com/Dinh-Ngoc-Quang-Huy/QHTube/releases";
+/// How often a running app looks for a new version again.
+const RECHECK: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Debug)]
 pub struct Release {
@@ -102,7 +100,7 @@ fn pick_asset(assets: &[Value]) -> Option<Asset> {
         let url = a.get("browser_download_url")?.as_str()?;
         // only files of this project's releases, saved under a plain file name
         let plain = !name.is_empty() && !name.contains(['/', '\\', ':']) && !name.starts_with('.');
-        let ours = RELEASE_REPOS.iter().any(|repo| url.starts_with(&format!("https://github.com/{repo}/releases/download/")));
+        let ours = url.starts_with(&format!("https://github.com/{REPO}/releases/download/"));
         if !plain || !ours {
             return None;
         }
@@ -162,9 +160,14 @@ fn set_status(st: Status, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Checks GitHub. `manual` reports "up to date" and errors; the startup check stays
+/// Checks GitHub. `manual` reports "up to date" and errors; the other checks stay
 /// quiet unless there is something new (and not skipped).
 pub fn check_now(manual: bool, cx: &mut App) {
+    run_check(manual, false, cx);
+}
+
+/// `auto_install` installs what it finds without asking.
+fn run_check(manual: bool, auto_install: bool, cx: &mut App) {
     if matches!(cx.default_global::<Updates>().status, Status::Downloading(_, _)) || BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -179,11 +182,18 @@ pub fn check_now(manual: bool, cx: &mut App) {
                 if manual || !skipped {
                     show_dialog(cx);
                 }
+                // once per version: an installer that failed is not run again at
+                // every start, the dialog stays for the user to decide
+                let tried = store::kv_get("update_tried").as_deref() == Some(rel.tag.as_str());
+                if auto_install && !skipped && !tried && rel.asset.is_some() && installed_copy() {
+                    store::kv_set("update_tried", &rel.tag);
+                    install(cx);
+                }
             }
             Ok(None) => {
                 set_status(Status::UpToDate, cx);
                 if manual {
-                    toast(cx, tf!("Stream Tube {0} is the latest version", current_version()));
+                    toast(cx, tf!("QHTube {0} is the latest version", current_version()));
                 }
             }
             Err(e) => {
@@ -197,7 +207,9 @@ pub fn check_now(manual: bool, cx: &mut App) {
     .detach();
 }
 
-/// Startup check, a few seconds after launch. Also cleans up any previously
+/// Startup check, a few seconds after launch, which installs a new version by
+/// itself; then a check a day for as long as the app stays open, which only asks,
+/// so a video is never cut off by the restart. Also cleans up any previously
 /// downloaded installer if `delete_installer_after_update` is enabled.
 pub fn check_on_startup(cx: &mut App) {
     if store::settings_snapshot().delete_installer_after_update {
@@ -208,18 +220,24 @@ pub fn check_on_startup(cx: &mut App) {
             });
         }
     }
-    if !store::settings_snapshot().check_updates {
-        return;
-    }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
-        let _ = cx.update(|cx| check_now(false, cx));
+        let mut startup = true;
+        loop {
+            cx.update(|cx| {
+                if store::settings_snapshot().check_updates {
+                    run_check(false, startup, cx);
+                }
+            });
+            startup = false;
+            cx.background_executor().timer(RECHECK).await;
+        }
     })
     .detach();
 }
 
 fn show_dialog(cx: &mut App) {
-    if let Some(w) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
+    if let Some(w) = crate::ui::pip::main_window(cx) {
         let _ = w.update(cx, |_, window, cx| crate::ui::app::open_dialog(crate::ui::app::Dialog::Update, window, cx));
     }
 }
@@ -310,11 +328,19 @@ fn installer_command(path: &std::path::Path, executable: Option<&std::path::Path
     command
 }
 
+/// Whether this build runs from an installation or a portable folder, which an
+/// installer can replace. A build run from the source tree is left alone.
+fn installed_copy() -> bool {
+    std::env::current_exe().is_ok_and(|exe| {
+        portable_dir(&exe).is_some() || exe.parent().is_some_and(|dir| dir.join("unins000.exe").is_file())
+    })
+}
+
 fn portable_dir(executable: &std::path::Path) -> Option<&std::path::Path> {
     let dir = executable.parent()?;
     let name = executable.file_name()?.to_str()?;
-    let portable = dir.join("streamtube.portable").is_file() || dir.join("README.md").is_file();
-    (name.eq_ignore_ascii_case("streamtube.exe") && portable && dir.join("libmpv-2.dll").is_file()).then_some(dir)
+    let portable = dir.join("qhtube.portable").is_file() || dir.join("README.md").is_file();
+    (name.eq_ignore_ascii_case("qhtube.exe") && portable && dir.join("libmpv-2.dll").is_file()).then_some(dir)
 }
 
 fn run_installer(path: &std::path::Path, rel: Release, cx: &mut App) {
@@ -341,12 +367,12 @@ mod tests {
     fn portable_update_targets_the_running_copy() {
         let dir = crate::store::data_dir().join("Папка Stream Tube");
         std::fs::create_dir_all(&dir).unwrap();
-        let executable = dir.join("streamtube.exe");
+        let executable = dir.join("qhtube.exe");
         let setup = std::path::Path::new("update-setup.exe");
         std::fs::write(dir.join("libmpv-2.dll"), []).unwrap();
         assert!(!installer_command(setup, Some(&executable)).get_args().any(|arg| arg == "/PORTABLEUPDATE=1"));
 
-        // ZIPs released before the marker shipped include the README.
+        // the README also marks a portable folder
         std::fs::write(dir.join("README.md"), []).unwrap();
         let command = installer_command(setup, Some(&executable));
         let mut destination = std::ffi::OsString::from("/DIR=");
@@ -370,15 +396,11 @@ mod tests {
         let asset = |name: &str, url: &str| {
             serde_json::json!({ "name": name, "browser_download_url": url, "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) })
         };
-        let good = format!("StreamTube-1.0.0-{ext}");
+        let good = format!("QHTube-1.0.0-{ext}");
         let ok = pick_asset(&[asset(&good, &format!("https://github.com/{}/releases/download/v1.0.0/{good}", super::REPO))]).unwrap();
         assert_eq!(ok.sha256.as_deref(), Some("ab".repeat(32).as_str()));
         // another repository, or a name that is a path
         assert!(pick_asset(&[asset(&good, &format!("https://github.com/someone/else/releases/download/v1.0.0/{good}"))]).is_none());
         assert!(pick_asset(&[asset(&format!("..\\{good}"), &format!("https://github.com/{}/releases/download/v1.0.0/x", super::REPO))]).is_none());
-        // the organization the project is moving to, but not names that only start the same
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_some());
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProject/Stream-Tube-Desktop-fork/releases/download/v1.0.0/{good}"))]).is_none());
-        assert!(pick_asset(&[asset(&good, &format!("https://github.com/StreamTubeProjectX/Stream-Tube-Desktop/releases/download/v1.0.0/{good}"))]).is_none());
     }
 }

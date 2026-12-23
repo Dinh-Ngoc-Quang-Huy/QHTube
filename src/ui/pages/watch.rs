@@ -2058,7 +2058,7 @@ impl WatchPage {
                 Item::Video(v) if v.is_short => shorts.push(v.clone()),
                 Item::Video(v) => col = col.child(compact_row(v, thumb_size, false, None, Vec::new(), cx)),
                 Item::Playlist(pl) => {
-                    let id = pl.id.clone();
+                    let route = crate::ui::cards::playlist_route(pl);
                     col = col.child(
                         div()
                             .id(SharedString::from(format!("rp-{}", pl.id)))
@@ -2066,7 +2066,7 @@ impl WatchPage {
                             .gap_2()
                             .p_1()
                             .cursor_pointer()
-                            .on_click(move |_, window, cx| navigate(Route::Playlist(id.clone()), window, cx))
+                            .on_click(move |_, window, cx| navigate(route.clone(), window, cx))
                             .child(playlist_thumb(pl.thumbnail.clone(), pl.video_count_text.clone(), thumb_size.width, thumb_size.height, cx).flex_none())
                             .child(
                                 div()

@@ -327,6 +327,15 @@ fn long_videos(p: crate::api::types::Page) -> crate::api::types::Page {
     }
 }
 
+/// `next` (a watch page and its "Up next") asked as the connected browser session,
+/// so the suggestions are the account's own. `None` without one, or if it fails.
+pub(crate) fn next(body: &Value) -> Option<Value> {
+    if !connected() {
+        return None;
+    }
+    web_call("next", body.clone()).ok()
+}
+
 /// The account's own home feed, the same one youtube.com shows.
 pub fn home() -> Result<crate::api::types::Page> {
     let r = web_call("browse", json!({ "browseId": "FEwhat_to_watch" }))?;

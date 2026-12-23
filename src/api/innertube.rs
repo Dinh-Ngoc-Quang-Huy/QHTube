@@ -1210,7 +1210,10 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
     if let Some(p) = playlist_id {
         body["playlistId"] = json!(p);
     }
-    let r = call("next", body)?;
+    let r = match crate::api::web::next(&body) {
+        Some(r) => r,
+        None => call("next", body)?,
+    };
     let mut w = WatchInfo { id: video_id.to_string(), ..Default::default() };
     let results = r.pointer("/contents/twoColumnWatchNextResults").cloned().unwrap_or(Value::Null);
     if let Some(p) = find(&results, "videoPrimaryInfoRenderer") {
@@ -1427,7 +1430,11 @@ mod original_title_tests {
 }
 
 pub fn related_continue(token: &str) -> Result<Page> {
-    let r = call("next", json!({ "continuation": token }))?;
+    let body = json!({ "continuation": token });
+    let r = match crate::api::web::next(&body) {
+        Some(r) => r,
+        None => call("next", body)?,
+    };
     Ok(collect_items(&r))
 }
 
